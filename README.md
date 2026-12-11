@@ -20,8 +20,29 @@ Apply the SQL files in this order in the Supabase SQL Editor for the MindTechB2B
 6. `supabase/department-archive-migration.sql` (department archive/restore and authorized table deletion)
 7. `supabase/purge-archived-departments.sql` (permanent deletion of already archived departments)
 8. `supabase/aal2-enforcement-migration.sql` (requires verified authenticator OTP for department, board, task, comment, log, and saved-view data access)
+9. `supabase/reports-access-department-scope-migration.sql` (saved report builder drafts and department-scoped report access)
+10. `supabase/major-upgrade-migration.sql` (inactive account revocation, table/row CRUD permissions, personal column order, independent TimeHub permissions and attendance, notification outbox, immutable author labels, and scoped audit snapshots with conflict-checked recovery)
 
 Apply all migrations in order before launch. The final migration closes an MFA enforcement gap in the database policies; the UI's OTP screen alone is not a data-access boundary.
+
+## Major upgrade Edge Functions
+
+Deploy the two functions after the database migrations:
+
+```sh
+supabase functions deploy manage-user --project-ref daasbihyzdrkfjlcweqx
+supabase functions deploy process-notification-outbox --project-ref daasbihyzdrkfjlcweqx
+```
+
+`manage-user` enforces active-user changes, company invitations, and permanent removal. `process-notification-outbox` sends branded lifecycle/access notices through Resend. Configure `RESEND_API_KEY` and a verified sender address as `MAIL_FROM` in Supabase Function secrets before expecting automated emails:
+
+```sh
+supabase secrets set RESEND_API_KEY=your-resend-api-key MAIL_FROM='MindTechB2B <workspace@your-verified-domain>' --project-ref daasbihyzdrkfjlcweqx
+```
+
+Without these provider secrets, notices stay in the database outbox and are visible to administrators; no email delivery is claimed. Do not put a Supabase service-role key or email-provider secret in the GitHub repository or browser build.
+
+GitHub Pages deploys only from `main`. Once the migration and functions are ready, merge/push the reviewed source to `main` and check the Pages workflow before handing out the live URL.
 
 In Supabase Authentication URL settings, set the site URL and an allowed redirect URL to:
 
