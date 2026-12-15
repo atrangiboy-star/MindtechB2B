@@ -16,11 +16,11 @@ create policy "role scoped saved views" on public.saved_views
   for all to authenticated
   using (
     (view_type='dashboard' and (auth.jwt()->>'aal')='aal2' and public.is_super_admin())
-    or (view_type<>'dashboard' and (owner_id=auth.uid() or public.is_workspace_admin()))
+    or (view_type<>'dashboard' and (auth.jwt()->>'aal')='aal2' and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active) and (owner_id=auth.uid() or public.is_workspace_admin()))
   )
   with check (
     (view_type='dashboard' and (auth.jwt()->>'aal')='aal2' and public.is_super_admin())
-    or (view_type<>'dashboard' and (owner_id=auth.uid() or public.is_workspace_admin()))
+    or (view_type<>'dashboard' and (auth.jwt()->>'aal')='aal2' and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active) and (owner_id=auth.uid() or public.is_workspace_admin()))
   );
 
 create table if not exists public.report_builder_drafts (
@@ -99,3 +99,4 @@ create policy "department scoped task links manage" on public.task_links
 drop policy if exists "company automation rules read" on public.automation_rules;
 
 commit;
+
