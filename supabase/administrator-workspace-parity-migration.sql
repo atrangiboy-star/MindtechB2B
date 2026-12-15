@@ -9,11 +9,11 @@ create policy "role scoped saved views" on public.saved_views
   for all to authenticated
   using (
     (view_type='dashboard' and (auth.jwt()->>'aal')='aal2' and public.is_workspace_admin())
-    or (view_type<>'dashboard' and (owner_id=auth.uid() or public.is_workspace_admin()))
+    or (view_type<>'dashboard' and (auth.jwt()->>'aal')='aal2' and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active) and (owner_id=auth.uid() or public.is_workspace_admin()))
   )
   with check (
     (view_type='dashboard' and (auth.jwt()->>'aal')='aal2' and public.is_workspace_admin())
-    or (view_type<>'dashboard' and (owner_id=auth.uid() or public.is_workspace_admin()))
+    or (view_type<>'dashboard' and (auth.jwt()->>'aal')='aal2' and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active) and (owner_id=auth.uid() or public.is_workspace_admin()))
   );
 
 drop policy if exists "super admin manages report builder drafts" on public.report_builder_drafts;
@@ -138,3 +138,4 @@ grant execute on function public.restore_department(uuid) to authenticated;
 grant execute on function public.purge_archived_department(uuid) to authenticated;
 
 commit;
+
