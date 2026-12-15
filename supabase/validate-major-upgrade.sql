@@ -41,7 +41,9 @@ begin
   from (values
     ('can_access_department(text)'),
     ('has_explicit_board_access(uuid)'),
+    ('can_access_board(uuid)'),
     ('can_access_task(text)'),
+    ('can_add_task(uuid,text)'),
     ('can_manage_board_columns(uuid)'),
     ('can_add_board_column(uuid)'),
     ('can_edit_board_column(uuid)'),
