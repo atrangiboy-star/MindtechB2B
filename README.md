@@ -10,11 +10,13 @@ Online-only company workspace with department boards, configurable columns, repo
 - The repository is public. Source code and Actions logs are therefore public; never print row contents or credentials in a workflow.
 - GitHub Pages serves the compiled static app from this public repository. It does not make the Supabase database public; database access still depends on Supabase Auth and row-level security.
 
-## Fresh Supabase project setup
+## Upgrade the existing production project
 
-Create a new project in the intended Supabase organization and keep the existing `Task` project untouched. Save the database password in a password manager. A new project starts with no old workspace rows or accounts; the former project `daasbihyzdrkfjlcweqx` was not available to this account, so its data cannot be restored from here.
+The live site uses the existing Supabase project `MindTechB2B` (`daasbihyzdrkfjlcweqx`). Preserve its existing workspace rows and Auth accounts; do not create a replacement project or point the site to a different database. The dashboard currently has no migration history, so verify the actual tables, columns, functions, and RLS policies before applying SQL. A table's presence alone does not prove that its migration has been applied.
 
-In Supabase SQL Editor, run these files one at a time in order and wait for a successful result after each:
+Take a restorable database and Storage backup before changing the production schema. The encrypted GitHub backup workflow needs its database URL, service-role key, and passphrase secrets configured first; the live project currently reports no Supabase-managed backup. Do not run the fresh-project schema file against production.
+
+For a fresh database only, the original setup files are run one at a time in this order:
 
 1. `supabase/schema.sql`
 2. `supabase/board-access-migration.sql`
@@ -28,16 +30,16 @@ In Supabase SQL Editor, run these files one at a time in order and wait for a su
 10. `supabase/administrator-workspace-parity-migration.sql`
 11. `supabase/major-upgrade-migration.sql`
 
-This order is for an empty project. Do not rerun the entire list after a partial failure; identify the failed file, fix its error, then continue with the next unapplied file.
+The sequence above is for an empty database and must not be replayed on production. For production, apply only the migrations confirmed missing from its current schema, in dependency order. The upgrade migration depends on `aal2-enforcement-migration.sql` and `administrator-workspace-parity-migration.sql`; apply `major-upgrade-migration.sql` only after both are present. Keep a record of each successful file outside the database because the dashboard is not tracking migration history. If any migration fails, stop and review the transaction result before continuing.
 
 After the SQL succeeds:
 
-1. In Supabase Authentication URL settings, set the site URL and allowed redirect URL to `https://atrangiboy-star.github.io/MindtechB2B/`.
-2. Keep email confirmation enabled and enable the authenticator MFA factor.
-3. Deploy `manage-user` and `process-notification-outbox` from `supabase/functions/`.
-4. In GitHub repository Settings → Secrets and variables → Actions → Variables, set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` from this new project. These are public browser values, not database credentials.
-5. Merge the reviewed app changes to `main`; the Pages workflow builds and deploys from `main`.
-6. Sign up `amaan.d@mindtechb2b.com` first, confirm the account, and enroll its authenticator. That address is the bootstrap Super Admin.
+1. Keep the existing Supabase project URL and browser key in GitHub Actions variables. These values are required for the Pages build and should not be changed to a new project.
+2. Keep the existing Authentication URL and email-confirmation settings. Confirm authenticator MFA is enabled before enforcing the new AAL2 policies.
+3. Deploy `manage-user` and `process-notification-outbox` from `supabase/functions/` to the same project. These functions require the built-in Supabase URL, anon key, and service-role secret.
+4. Add `APP_ORIGIN` and `APP_REDIRECT_URL` function secrets/variables if the project does not use the documented defaults.
+5. Run `supabase/validate-major-upgrade.sql` after the database migrations. It is read-only and raises an error if required tables, RLS, MFA guards, notification code, or audit triggers are missing.
+6. Merge the reviewed app changes to `main`; the Pages workflow builds and deploys from `main`.
 
 ## Features in this upgrade
 
@@ -47,7 +49,7 @@ After the SQL succeeds:
 - Report builder and saved dashboards scoped to authorized departments.
 - Email notification outbox with Edge Functions for delivery.
 
-Email delivery requires a Resend account, a verified sender, and Supabase Function secrets `RESEND_API_KEY` and `MAIL_FROM`. Without those secrets, notices remain queued in the outbox; they are not delivered. Never put these values in the repository or browser build.
+Email delivery requires a Resend account, a verified sender, and Supabase Function secrets `RESEND_API_KEY` and `MAIL_FROM`. Without those secrets, notices remain queued in the outbox; they are not delivered. Never put these values in the repository or browser build. The bootstrap Super Admin remains `amaan.d@mindtechb2b.com`; do not remove its only active administrator access.
 
 ## Disaster recovery
 
@@ -70,3 +72,4 @@ For managed daily database backups and longer retention, review the current Supa
 2. Run `npm ci`.
 3. Run `npm run dev`.
 4. Run `npm run build` to type-check and create the production bundle.
+
