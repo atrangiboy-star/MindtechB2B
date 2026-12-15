@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 13222)
-Total output lines: 780
+Warning: truncated output (original token count: 13316)
+Total output lines: 786
 
 -- MindTech Workflow major upgrade.
 -- Apply after administrator-workspace-parity-migration.sql and aal2-enforcement-migration.sql.
@@ -154,13 +154,15 @@ returns boolean language sql stable security definer set search_path = '' as $$
 $$;
 create or replace function public.can_access_board(board_key uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select public.is_workspace_admin()
+  select (auth.jwt()->>'aal')='aal2'
+    and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active)
+    and (public.is_workspace_admin()
     or exists (
       select 1 from public.boards b join public.departments d on d.id=b.department_id
       where b.id=board_key and d.is_active and public.can_access_department(d.name)
     )
     or public.has_explicit_board_access(board_key)
-    or exists(select 1 from public.workspace_tasks t where t.board_id=board_key and public.has_task_permission(t.id,'view'));
+    or exists(select 1 from public.workspace_tasks t where t.board_id=board_key and public.has_task_permission(t.id,'view')));
 $$;
 create or replace function public.can_manage_board_columns(board_key uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
@@ -208,10 +210,12 @@ returns boolean language sql stable security definer set search_path = '' as $$
 $$;
 create or replace function public.can_access_task(task_key text)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select public.is_workspace_admin() or exists (
+  select (auth.jwt()->>'aal')='aal2'
+    and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active)
+    and (public.is_workspace_admin() or exists (
     select 1 from public.workspace_tasks t
     where t.id=task_key and (public.can_access_department(t.department) or public.has_explicit_board_access(t.board_id) or public.has_task_permission(t.id,'view'))
-  );
+  ));
 $$;
 create or replace function public.can_edit_task(task_key text)
 returns boolean language sql stable security definer set search_path = '' as $$
@@ -242,12 +246,14 @@ returns boolean language sql stable security definer set search_path = '' as $$
 $$;
 create or replace function public.can_add_task(board_key uuid, department_name text)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select public.is_workspace_admin()
+  select (auth.jwt()->>'aal')='aal2'
+    and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active)
+    and (public.is_workspace_admin()
     or public.can_access_department(department_name)
     or exists(
       select 1 from public.board_access a
       where a.board_id=board_key and lower(a.email)=lower(auth.jwt()->>'email') and a.can_view and a.can_add
-    );
+    ));
 $$;
 
 -- Replace policies as a set so no older permissive policy can bypass the CRUD grants.
@@ -322,136 +328,7 @@ create policy "editors edit dependencies" on public.task_dependencies for update
 create policy "authorized users delete dependencies" on public.task_dependencies for delete to authenticated
   using (exists(select 1 from public.workspace_tasks t where t.id=task_id and public.can_delete_task(t.id))
     and exists(select 1 from public.workspace_tasks t where t.id=depends_on_task_id and public.can_delete_task(t.id)));
-create policy "members read permitted links" on public.task_links for select to authenticated
-  using (exists(select 1 from public.workspace_tasks t where t.id=task_id and public.can_access_task(t.id))
-    and exists(select 1 from public.workspace_tasks t where t.id=linked_task_id and public.can_access_task(t.id)));
-create policy "editors add links" on public.task_links for insert to authenticated
-  with check (exists(select 1 from public.workspace_tasks t where t.id=task_id and public.can_edit_task(t.id))
-    and exists(select 1 from public.workspace_tasks t where t.id=linked_task_id and public.can_edit_task(t.id)));
-create policy "editors edit links" on public.task_links for update to authenticated
-  using (exists(select 1 from public.workspace_tasks t where t.id=task_id and public.can_edit_task(t.id))
-    and exists(select 1 from public.workspace_tasks t where t.id=linked_task_id and public.can_edit_task(t.id)))
-  with check (exists(select 1 from public.workspace_tasks t where t.id=task_id and public.can_edit_task(t.id))
-    and exists(select 1 from public.workspace_tasks t where t.id=linked_task_id and public.can_edit_task(t.id)));
-create policy "authorized users delete links" on public.task_links for delete to authenticated
-  using (exists(select 1 from public.workspace_tasks t where t.id=task_id and public.can_delete_task(t.id))
-    and exists(select 1 from public.workspace_tasks t where t.id=linked_task_id and public.can_delete_task(t.id)));
-create policy "members read permitted comments" on public.task_comments for select to authenticated
-  using (public.can_access_task(task_id));
-create policy "editors add comments" on public.task_comments for insert to authenticated
-  with check (author_id=auth.uid() and public.can_edit_task(task_id));
-create policy "authors or admins edit comments" on public.task_comments for update to authenticated
-  using ((author_id=auth.uid() and public.can_edit_task(task_id)) or public.is_workspace_admin())
-  with check ((author_id=auth.uid() and public.can_edit_task(task_id)) or public.is_workspace_admin());
-create policy "authors or admins delete comments" on public.task_comments for delete to authenticated
-  using (public.can_delete_task(task_id));
-
--- User-specific board column layouts are separate from shared table metadata.
-create table if not exists public.board_column_preferences (
-  user_id uuid not null references auth.users(id) on delete cascade,
-  board_id uuid not null references public.boards(id) on delete cascade,
-  column_ids jsonb not null default '[]'::jsonb check (jsonb_typeof(column_ids)='array'),
-  updated_at timestamptz not null default now(),
-  primary key(user_id,board_id)
-);
-alter table public.board_column_preferences enable row level security;
-drop policy if exists "members manage own board column preferences" on public.board_column_preferences;
-create policy "members manage own board column preferences" on public.board_column_preferences
-  for all to authenticated using (user_id=auth.uid() and public.can_access_board(board_id))
-  with check (user_id=auth.uid() and public.can_access_board(board_id));
-grant select,insert,update,delete on public.board_column_preferences to authenticated;
-
--- TimeHub has independent grants, team assignments, and attendance records.
-create table if not exists public.timehub_access (
-  user_id uuid primary key references auth.users(id) on delete cascade,
-  can_access boolean not null default true,
-  can_view_team boolean not null default false,
-  can_view_reports boolean not null default false,
-  granted_by uuid references auth.users(id) on delete set null,
-  updated_at timestamptz not null default now()
-);
-create table if not exists public.timehub_team_access (
-  manager_user_id uuid not null references auth.users(id) on delete cascade,
-  employee_user_id uuid not null references auth.users(id) on delete cascade,
-  granted_by uuid references auth.users(id) on delete set null,
-  created_at timestamptz not null default now(),
-  primary key(manager_user_id,employee_user_id),
-  check(manager_user_id<>employee_user_id)
-);
-create table if not exists public.timehub_attendance (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null,
-  employee_name text not null default 'Employee',
-  employee_email text not null default '',
-  attendance_date date not null,
-  check_in_at timestamptz not null default now(),
-  check_out_at…1222 tokens truncated…ception 'TimeHub access has not been granted'; end if;
-  insert into public.timehub_attendance(user_id,attendance_date)
-  values(auth.uid(),public.timehub_local_date()) returning id into new_id;
-  return new_id;
-exception when unique_violation then raise exception 'You have already checked in today';
-end;
-$$;
-create or replace function public.timehub_start_break()
-returns void language plpgsql security definer set search_path = '' as $$
-begin
-  if not public.has_timehub_permission(auth.uid(),'own') then raise exception 'TimeHub access has not been granted'; end if;
-  update public.timehub_attendance set break_started_at=now(),updated_at=now()
-  where user_id=auth.uid() and attendance_date=public.timehub_local_date() and check_out_at is null and break_started_at is null;
-  if not found then raise exception 'Check in first; a break may already be active'; end if;
-end;
-$$;
-create or replace function public.timehub_end_break()
-returns void language plpgsql security definer set search_path = '' as $$
-begin
-  if not public.has_timehub_permission(auth.uid(),'own') then raise exception 'TimeHub access has not been granted'; end if;
-  update public.timehub_attendance set break_seconds=break_seconds+greatest(0,floor(extract(epoch from(now()-break_started_at)))::integer),break_started_at=null,updated_at=now()
-  where user_id=auth.uid() and attendance_date=public.timehub_local_date() and check_out_at is null and break_started_at is not null;
-  if not found then raise exception 'There is no active break to end'; end if;
-end;
-$$;
-create or replace function public.timehub_check_out()
-returns void language plpgsql security definer set search_path = '' as $$
-begin
-  if not public.has_timehub_permission(auth.uid(),'own') then raise exception 'TimeHub access has not been granted'; end if;
-  update public.timehub_attendance set
-    break_seconds=break_seconds+case when break_started_at is null then 0 else greatest(0,floor(extract(epoch from(now()-break_started_at)))::integer) end,
-    break_started_at=null,check_out_at=now(),updated_at=now()
-  where user_id=auth.uid() and attendance_date=public.timehub_local_date() and check_out_at is null;
-  if not found then raise exception 'There is no active check-in to check out'; end if;
-end;
-$$;
-revoke all on function public.timehub_check_in() from public;
-revoke all on function public.timehub_start_break() from public;
-revoke all on function public.timehub_end_break() from public;
-revoke all on function public.timehub_check_out() from public;
-grant execute on function public.timehub_check_in(),public.timehub_start_break(),public.timehub_end_break(),public.timehub_check_out() to authenticated;
-
--- Durable outbox: events are recorded by triggers and delivered by a secured Edge Function.
-create table if not exists public.notification_outbox (
-  id uuid primary key default gen_random_uuid(),
-  recipient_email text not null,
-  event_type text not null,
-  payload jsonb not null default '{}'::jsonb,
-  status text not null default 'pending' check(status in ('pending','sending','sent','failed')),
-  attempts integer not null default 0,
-  claimed_at timestamptz,
-  dedupe_key text not null unique,
-  last_error text,
-  created_at timestamptz not null default now(),
-  sent_at timestamptz
-);
-alter table public.notification_outbox add column if not exists claimed_at timestamptz;
-alter table public.notification_outbox enable row level security;
-drop policy if exists "admins read notification history" on public.notification_outbox;
-create policy "admins read notification history" on public.notification_outbox for select to authenticated
-  using (public.is_workspace_admin());
-revoke all on public.notification_outbox from anon,authenticated;
-grant select on public.notification_outbox to authenticated;
-
-create or replace function public.queue_mindtech_notification()
-returns trigger language plpgsql security definer set search_path = '' as $$
-declare old_row jsonb; new_row jsonb; recipient text; event_name text; detail jsonb; key_value text; actor_label text;
+create policy "members read permitted links" on public.task_links for select to auth…3316 tokens truncated…nb; new_row jsonb; recipient text; event_name text; detail jsonb; key_value text; actor_label text;
 begin
   old_row:=case when tg_op='INSERT' then null else to_jsonb(old) end;
   new_row:=case when tg_op='DELETE' then null else to_jsonb(new) end;
