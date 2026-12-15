@@ -39,6 +39,9 @@ begin
 
   select array_agg(required.name order by required.name) into unsafe_functions
   from (values
+    ('can_access_department(text)'),
+    ('has_explicit_board_access(uuid)'),
+    ('can_access_task(text)'),
     ('can_manage_board_columns(uuid)'),
     ('can_add_board_column(uuid)'),
     ('can_edit_board_column(uuid)'),
@@ -77,6 +80,20 @@ begin
   );
   if missing_triggers is not null then
     raise exception 'Upgrade validation: audit triggers missing from: %', array_to_string(missing_triggers, ', ');
+  end if;
+
+  if not exists (
+    select 1 from pg_trigger t
+    where t.tgrelid='public.profiles'::regclass and not t.tgisinternal
+      and t.tgfoid='public.queue_mindtech_notification()'::regprocedure
+  ) then
+    raise exception 'Upgrade validation: profile notification trigger is missing';
+  end if;
+
+  if exists (select 1 from unnest(array[
+    'timehub_check_in()','timehub_start_break()','timehub_end_break()','timehub_check_out()'
+  ]) as fn(signature) where to_regprocedure('public.' || fn.signature) is null) then
+    raise exception 'Upgrade validation: one or more TimeHub attendance actions are missing';
   end if;
 
   raise notice 'Upgrade validation passed: feature tables, RLS, MFA guards, notification trigger, and audit triggers are present.';
