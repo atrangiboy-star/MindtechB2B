@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 13222)
+Total output lines: 780
+
 -- MindTech Workflow major upgrade.
 -- Apply after administrator-workspace-parity-migration.sql and aal2-enforcement-migration.sql.
 -- Additive data changes only. Existing workspace rows are preserved.
@@ -161,39 +164,47 @@ returns boolean language sql stable security definer set search_path = '' as $$
 $$;
 create or replace function public.can_manage_board_columns(board_key uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select public.is_workspace_admin()
+  select (auth.jwt()->>'aal')='aal2'
+    and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active)
+    and (public.is_workspace_admin()
     or exists (
       select 1 from public.boards b join public.departments d on d.id=b.department_id
       where b.id=board_key and d.is_active and public.can_access_department(d.name)
     )
     or exists (
       select 1 from public.board_access a
-      where a.board_id=board_key and lower(a.email)=lower(auth.jwt()->>'email') and a.can_edit
-    );
+      where a.board_id=board_key and lower(a.email)=lower(auth.jwt()->>'email') and a.can_view and a.can_edit
+    ));
 $$;
 create or replace function public.can_add_board_column(board_key uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select public.is_workspace_admin() or exists(
+  select (auth.jwt()->>'aal')='aal2'
+    and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active)
+    and (public.is_workspace_admin() or exists(
     select 1 from public.boards b join public.departments d on d.id=b.department_id
     where b.id=board_key and d.is_active and public.can_access_department(d.name)
   ) or exists(select 1 from public.board_access a where a.board_id=board_key
-    and lower(a.email)=lower(auth.jwt()->>'email') and a.can_add and a.can_view);
+    and lower(a.email)=lower(auth.jwt()->>'email') and a.can_add and a.can_view));
 $$;
 create or replace function public.can_edit_board_column(board_key uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select public.is_workspace_admin() or exists(
+  select (auth.jwt()->>'aal')='aal2'
+    and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active)
+    and (public.is_workspace_admin() or exists(
     select 1 from public.boards b join public.departments d on d.id=b.department_id
     where b.id=board_key and d.is_active and public.can_access_department(d.name)
   ) or exists(select 1 from public.board_access a where a.board_id=board_key
-    and lower(a.email)=lower(auth.jwt()->>'email') and a.can_edit and a.can_view);
+    and lower(a.email)=lower(auth.jwt()->>'email') and a.can_edit and a.can_view));
 $$;
 create or replace function public.can_delete_board_column(board_key uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select public.is_workspace_admin() or exists(
+  select (auth.jwt()->>'aal')='aal2'
+    and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active)
+    and (public.is_workspace_admin() or exists(
     select 1 from public.boards b join public.departments d on d.id=b.department_id
     where b.id=board_key and d.is_active and public.can_access_department(d.name)
   ) or exists(select 1 from public.board_access a where a.board_id=board_key
-    and lower(a.email)=lower(auth.jwt()->>'email') and a.can_delete and a.can_view);
+    and lower(a.email)=lower(auth.jwt()->>'email') and a.can_delete and a.can_view));
 $$;
 create or replace function public.can_access_task(task_key text)
 returns boolean language sql stable security definer set search_path = '' as $$
@@ -204,18 +215,22 @@ returns boolean language sql stable security definer set search_path = '' as $$
 $$;
 create or replace function public.can_edit_task(task_key text)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select public.is_workspace_admin() or exists (
+  select (auth.jwt()->>'aal')='aal2'
+    and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active)
+    and (public.is_workspace_admin() or exists (
     select 1 from public.workspace_tasks t
     where t.id=task_key and (
       public.can_access_department(t.department)
       or exists(select 1 from public.board_access a where a.board_id=t.board_id and lower(a.email)=lower(auth.jwt()->>'email') and a.can_view and a.can_edit)
       or public.has_task_permission(t.id,'edit')
     )
-  );
+  ));
 $$;
 create or replace function public.can_delete_task(task_key text)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select public.is_workspace_admin() or exists (
+  select (auth.jwt()->>'aal')='aal2'
+    and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active)
+    and (public.is_workspace_admin() or exists (
     select 1 from public.workspace_tasks t
     where t.id=task_key and (
       public.can_access_department(t.department)
@@ -223,7 +238,7 @@ returns boolean language sql stable security definer set search_path = '' as $$
       exists(select 1 from public.board_access a where a.board_id=t.board_id and lower(a.email)=lower(auth.jwt()->>'email') and a.can_view and a.can_delete)
       or public.has_task_permission(t.id,'delete')
     )
-  );
+  ));
 $$;
 create or replace function public.can_add_task(board_key uuid, department_name text)
 returns boolean language sql stable security definer set search_path = '' as $$
@@ -370,86 +385,7 @@ create table if not exists public.timehub_attendance (
   employee_email text not null default '',
   attendance_date date not null,
   check_in_at timestamptz not null default now(),
-  check_out_at timestamptz,
-  break_started_at timestamptz,
-  break_seconds integer not null default 0 check (break_seconds>=0),
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  unique(user_id,attendance_date)
-);
-alter table public.timehub_attendance
-  add column if not exists employee_name text not null default 'Employee',
-  add column if not exists employee_email text not null default '';
-update public.timehub_attendance a set
-  employee_name=coalesce(nullif(p.full_name,''),p.email,'Employee'),
-  employee_email=coalesce(p.email,'')
-from public.profiles p where p.id=a.user_id;
-create or replace function public.preserve_timehub_employee()
-returns trigger language plpgsql security definer set search_path = '' as $$
-begin
-  select coalesce(nullif(p.full_name,''),p.email,'Former employee'),coalesce(p.email,'')
-    into new.employee_name,new.employee_email from public.profiles p where p.id=new.user_id;
-  if not found then
-    new.employee_name:=coalesce(nullif(new.employee_name,''),'Former employee');
-    new.employee_email:=coalesce(new.employee_email,'');
-  end if;
-  return new;
-end;
-$$;
-drop trigger if exists preserve_timehub_employee on public.timehub_attendance;
-create trigger preserve_timehub_employee before insert on public.timehub_attendance
-  for each row execute function public.preserve_timehub_employee();
-create index if not exists timehub_attendance_user_day_idx on public.timehub_attendance(user_id,attendance_date desc);
-alter table public.timehub_access enable row level security;
-alter table public.timehub_team_access enable row level security;
-alter table public.timehub_attendance enable row level security;
-
-create or replace function public.has_timehub_permission(target_user uuid, permission_name text)
-returns boolean language sql stable security definer set search_path = '' as $$
-  select (auth.jwt()->>'aal')='aal2' and exists(
-    select 1 from public.profiles p join public.timehub_access a on a.user_id=p.id
-    where p.id=target_user and p.is_active
-      and case permission_name when 'own' then a.can_access when 'team' then a.can_view_team when 'reports' then a.can_view_reports else false end
-  );
-$$;
-create or replace function public.can_view_timehub_employee(employee uuid)
-returns boolean language sql stable security definer set search_path = '' as $$
-  select (auth.jwt()->>'aal')='aal2' and (
-      public.has_timehub_permission(auth.uid(),'reports')
-      or (exists(select 1 from public.profiles p where p.id=employee and p.is_active) and (
-        (employee=auth.uid() and public.has_timehub_permission(auth.uid(),'own'))
-        or (public.has_timehub_permission(auth.uid(),'team') and exists(
-        select 1 from public.timehub_team_access ta where ta.manager_user_id=auth.uid() and ta.employee_user_id=employee
-        ))
-      ))
-    );
-$$;
-drop policy if exists "members read own TimeHub grant" on public.timehub_access;
-drop policy if exists "admins manage TimeHub grants" on public.timehub_access;
-drop policy if exists "members read assigned TimeHub team" on public.timehub_team_access;
-drop policy if exists "admins manage TimeHub team access" on public.timehub_team_access;
-drop policy if exists "authorized users read TimeHub attendance" on public.timehub_attendance;
-create policy "members read own TimeHub grant" on public.timehub_access for select to authenticated
-  using ((public.is_company_workspace_user() and user_id=auth.uid()) or public.is_workspace_admin());
-create policy "admins manage TimeHub grants" on public.timehub_access for all to authenticated
-  using (public.is_workspace_admin()) with check (public.is_workspace_admin());
-create policy "members read assigned TimeHub team" on public.timehub_team_access for select to authenticated
-  using ((public.is_company_workspace_user() and manager_user_id=auth.uid() and public.has_timehub_permission(auth.uid(),'team')) or public.is_workspace_admin());
-create policy "admins manage TimeHub team access" on public.timehub_team_access for all to authenticated
-  using (public.is_workspace_admin()) with check (public.is_workspace_admin());
-create policy "authorized users read TimeHub attendance" on public.timehub_attendance for select to authenticated
-  using (public.can_view_timehub_employee(user_id));
-grant select,insert,update,delete on public.timehub_access,public.timehub_team_access,public.timehub_attendance to authenticated;
-
-create or replace function public.timehub_local_date()
-returns date language sql stable set search_path = '' as $$
-  select (now() at time zone 'Asia/Kolkata')::date;
-$$;
-create or replace function public.timehub_check_in()
-returns uuid language plpgsql security definer set search_path = '' as $$
-declare new_id uuid;
-begin
-  if not public.has_timehub_permission(auth.uid(),'own') then raise exception 'TimeHub access has not been granted'; end if;
+  check_out_at…1222 tokens truncated…ception 'TimeHub access has not been granted'; end if;
   insert into public.timehub_attendance(user_id,attendance_date)
   values(auth.uid(),public.timehub_local_date()) returning id into new_id;
   return new_id;
@@ -559,8 +495,13 @@ begin
     select coalesce(nullif(p.full_name,''),p.email,'Workspace administrator') into actor_label
     from public.profiles p
     where not p.is_active and p.deactivated_by is not null and (
-      lower(p.email)=lower(coalesce(row_data->>'email',row_data->>'employee_email',''))
-      or p.id::text in (row_data->>'user_id',row_data->>'owner_id',row_data->>'employee_user_id',row_data->>'manager_user_id')
+      lower(p.email)=lower(coalesce(new_row->>'email',old_row->>'email',new_row->>'employee_email',old_row->>'employee_email',''))
+      or p.id::text in (
+        coalesce(new_row->>'user_id',old_row->>'user_id'),
+        coalesce(new_row->>'owner_id',old_row->>'owner_id'),
+        coalesce(new_row->>'employee_user_id',old_row->>'employee_user_id'),
+        coalesce(new_row->>'manager_user_id',old_row->>'manager_user_id')
+      )
     ) limit 1;
   end if;
   if tg_table_name='profiles' and tg_op='INSERT' and actor_label is null then
@@ -760,3 +701,4 @@ revoke all on function public.restore_workspace_audit_event(uuid) from public;
 grant execute on function public.restore_workspace_audit_event(uuid) to authenticated;
 
 commit;
+
