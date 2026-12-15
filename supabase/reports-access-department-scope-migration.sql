@@ -3,8 +3,13 @@
 
 begin;
 
+-- This migration can also be applied before administrator-workspace-parity on
+-- installations that have not yet added profile activation.
+alter table public.profiles add column if not exists is_active boolean not null default true;
+
 -- Department cards, pickers, and table metadata must not reveal unassigned departments.
 drop policy if exists "company departments readable" on public.departments;
+drop policy if exists "members read assigned departments" on public.departments;
 create policy "members read assigned departments" on public.departments
   for select to authenticated
   using (public.can_access_department(name));
@@ -12,15 +17,16 @@ create policy "members read assigned departments" on public.departments
 -- Saved dashboard reports are managed only by the Super Admin. Keep the existing
 -- administrator ownership behavior for other saved view types such as Master Tracker.
 drop policy if exists "owners manage saved views" on public.saved_views;
+drop policy if exists "role scoped saved views" on public.saved_views;
 create policy "role scoped saved views" on public.saved_views
   for all to authenticated
   using (
     (view_type='dashboard' and (auth.jwt()->>'aal')='aal2' and public.is_super_admin())
-    or (view_type<>'dashboard' and (owner_id=auth.uid() or public.is_workspace_admin()))
+    or (view_type<>'dashboard' and (auth.jwt()->>'aal')='aal2' and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active) and (owner_id=auth.uid() or public.is_workspace_admin()))
   )
   with check (
     (view_type='dashboard' and (auth.jwt()->>'aal')='aal2' and public.is_super_admin())
-    or (view_type<>'dashboard' and (owner_id=auth.uid() or public.is_workspace_admin()))
+    or (view_type<>'dashboard' and (auth.jwt()->>'aal')='aal2' and exists(select 1 from public.profiles p where p.id=auth.uid() and p.is_active) and (owner_id=auth.uid() or public.is_workspace_admin()))
   );
 
 create table if not exists public.report_builder_drafts (
@@ -39,6 +45,8 @@ grant select,insert,update,delete on public.report_builder_drafts to authenticat
 -- Relationship tables inherit the department access of every referenced task.
 drop policy if exists "company task collaborators read" on public.task_assignees;
 drop policy if exists "company task collaborators manage" on public.task_assignees;
+drop policy if exists "department scoped task collaborators read" on public.task_assignees;
+drop policy if exists "department scoped task collaborators manage" on public.task_assignees;
 create policy "department scoped task collaborators read" on public.task_assignees
   for select to authenticated
   using (exists (
@@ -58,6 +66,8 @@ create policy "department scoped task collaborators manage" on public.task_assig
 
 drop policy if exists "company dependencies read" on public.task_dependencies;
 drop policy if exists "company dependencies manage" on public.task_dependencies;
+drop policy if exists "department scoped dependencies read" on public.task_dependencies;
+drop policy if exists "department scoped dependencies manage" on public.task_dependencies;
 create policy "department scoped dependencies read" on public.task_dependencies
   for select to authenticated
   using (
@@ -77,6 +87,8 @@ create policy "department scoped dependencies manage" on public.task_dependencie
 
 drop policy if exists "company task links read" on public.task_links;
 drop policy if exists "company task links manage" on public.task_links;
+drop policy if exists "department scoped task links read" on public.task_links;
+drop policy if exists "department scoped task links manage" on public.task_links;
 create policy "department scoped task links read" on public.task_links
   for select to authenticated
   using (
@@ -99,3 +111,4 @@ create policy "department scoped task links manage" on public.task_links
 drop policy if exists "company automation rules read" on public.automation_rules;
 
 commit;
+

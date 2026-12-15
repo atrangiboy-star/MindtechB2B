@@ -24,11 +24,19 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm ci
+      - name: Validate public Supabase configuration
+        if: github.event_name != 'pull_request'
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          test -n "$VITE_SUPABASE_URL" || (echo "Set the VITE_SUPABASE_URL Actions variable." && exit 1)
+          test -n "$VITE_SUPABASE_PUBLISHABLE_KEY" || (echo "Set the VITE_SUPABASE_PUBLISHABLE_KEY Actions variable." && exit 1)
       - name: Type-check and build
         run: npm run build
         env:
-          VITE_SUPABASE_URL: https://daasbihyzdrkfjlcweqx.supabase.co
-          VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_XPeFMq6e856l2UeGU948Bw_Kyda6BOi
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
       - name: Configure Pages
         if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5

@@ -1,39 +1,76 @@
 # MindTechB2B Workspace
 
-MindTechB2B is an online-only project and operations workspace deployed at https://atrangiboy-star.github.io/MindtechB2B/.
+Online-only company workspace with department boards, configurable columns, reports, TimeHub, member access controls, audit history, recovery, and notification outbox.
 
-## Online services
+## Keep data and source separate
 
-- GitHub Pages hosts the React application.
-- Supabase provides company sign-up, password sign-in, authenticator OTP (TOTP), PostgreSQL data, row-level security, and realtime task updates.
-- The Supabase URL and publishable client key are public browser configuration. Database access is controlled by the SQL policies in `supabase/schema.sql`. Never put a Supabase `service_role` key in this repository or the browser app.
+- GitHub Pages hosts the static application. This repository contains application code and SQL migrations, not workspace records.
+- Supabase stores account and workspace data. The browser uses only the project URL and publishable key; never commit the database password, service-role key, Supabase access token, email-provider key, or exported data.
+- `.env.local` and generated backup files are ignored by Git.
+- The repository is public. Source code and Actions logs are therefore public; never print row contents or credentials in a workflow.
+- GitHub Pages serves the compiled static app from this public repository. It does not make the Supabase database public; database access still depends on Supabase Auth and row-level security.
 
-## Database setup
+## Upgrade the existing production project
 
-Apply the SQL files in this order in the Supabase SQL Editor for the MindTechB2B project:
+The live site uses the existing Supabase project `MindTechB2B` (`daasbihyzdrkfjlcweqx`). Preserve its existing workspace rows and Auth accounts; do not create a replacement project or point the site to a different database. The dashboard currently has no migration history, so verify the actual tables, columns, functions, and RLS policies before applying SQL. A table's presence alone does not prove that its migration has been applied.
 
-1. `supabase/schema.sql` (workspace, profiles, departments, boards, tasks, and RLS)
-2. `supabase/board-access-migration.sql` (board membership and scoped board/task access)
-3. `supabase/member-photos-migration.sql` (private organization profile photos)
-4. `supabase/role-departments-comments-logs-migration.sql` (Super Admin/Administrator roles, department grants, per-cell comments, scoped activity logs, and admin-only master tracker access)
-5. `supabase/department-board-edit-access-migration.sql` (department-member board and column access)
-6. `supabase/department-archive-migration.sql` (department archive/restore and authorized table deletion)
-7. `supabase/purge-archived-departments.sql` (permanent deletion of already archived departments)
-8. `supabase/aal2-enforcement-migration.sql` (requires verified authenticator OTP for department, board, task, comment, log, and saved-view data access)
+Take a restorable database and Storage backup before changing the production schema. The encrypted GitHub backup workflow needs its database URL, service-role key, and passphrase secrets configured first; the live project currently reports no Supabase-managed backup. Do not run the fresh-project schema file against production.
 
-Apply all migrations in order before launch. The final migration closes an MFA enforcement gap in the database policies; the UI's OTP screen alone is not a data-access boundary.
+For a fresh database only, the original setup files are run one at a time in this order:
 
-In Supabase Authentication URL settings, set the site URL and an allowed redirect URL to:
+1. `supabase/schema.sql`
+2. `supabase/board-access-migration.sql`
+3. `supabase/member-photos-migration.sql`
+4. `supabase/role-departments-comments-logs-migration.sql`
+5. `supabase/department-board-edit-access-migration.sql`
+6. `supabase/department-archive-migration.sql`
+7. `supabase/purge-archived-departments.sql`
+8. `supabase/aal2-enforcement-migration.sql`
+9. `supabase/reports-access-department-scope-migration.sql`
+10. `supabase/administrator-workspace-parity-migration.sql`
+11. `supabase/major-upgrade-migration.sql`
+12. `supabase/post-upgrade-aal2-access-guard-fix.sql`
 
-`https://atrangiboy-star.github.io/MindtechB2B/`
+The sequence above is for an empty database and must not be replayed on production. For production, apply only the migrations confirmed missing from its current schema, in dependency order. The upgrade migration depends on `aal2-enforcement-migration.sql` and `administrator-workspace-parity-migration.sql`; apply `major-upgrade-migration.sql` only after both are present. Keep a record of each successful file outside the database because the dashboard is not tracking migration history. If any migration fails, stop and review the transaction result before continuing.
 
-Keep email confirmation enabled. Team members sign up with a company email and password, confirm through their inbox, then set up an authenticator app at first sign-in. The `amaan.d@mindtechb2b.com` account is the bootstrap Super Admin. Other company accounts receive Team Member access until the Super Admin assigns a role or department from Settings.
+After the SQL succeeds:
+
+1. Keep the existing Supabase project URL and browser key in GitHub Actions variables. These values are required for the Pages build and should not be changed to a new project.
+2. Keep the existing Authentication URL and email-confirmation settings. Confirm authenticator MFA is enabled before enforcing the new AAL2 policies.
+3. Deploy `manage-user` and `process-notification-outbox` from `supabase/functions/` to the same project. These functions require the built-in Supabase URL, anon key, and service-role secret.
+4. Add `APP_ORIGIN` and `APP_REDIRECT_URL` function secrets/variables if the project does not use the documented defaults.
+5. Run `supabase/validate-major-upgrade.sql` after the database migrations. It is read-only and raises an error if required tables, RLS, MFA guards, notification code, or audit triggers are missing.
+6. Merge the reviewed app changes to `main`; the Pages workflow builds and deploys from `main`.
+
+## Features in this upgrade
+
+- User deactivate/reactivate/removal controls, department/table permissions, and board column ordering.
+- Independent TimeHub attendance and separately granted personal, team, and report permissions.
+- Audit snapshots and conflict-checked recovery for supported row and access changes.
+- Report builder and saved dashboards scoped to authorized departments.
+- Email notification outbox with Edge Functions for delivery.
+
+Email delivery requires a Resend account, a verified sender, and Supabase Function secrets `RESEND_API_KEY` and `MAIL_FROM`. Without those secrets, notices remain queued in the outbox; they are not delivered. Never put these values in the repository or browser build. The bootstrap Super Admin remains `amaan.d@mindtechb2b.com`; do not remove its only active administrator access.
+
+## Disaster recovery
+
+The undo/audit history is not a database backup. Supabase Free projects do not receive automatic database backups, and may pause after a week of low activity. The `Encrypted Supabase disaster-recovery backup` workflow creates a daily export of the `public`, `auth`, and `storage` database schemas plus Storage file objects; it uploads only a GPG-encrypted archive. Treat the free tier as a pilot until backups have been restored successfully and availability requirements are understood.
+
+To enable it, add these GitHub Actions values:
+
+- Variables: `VITE_SUPABASE_URL` (the project URL; this is public browser configuration).
+- Secrets: `SUPABASE_DB_URL` (the database connection string), `SUPABASE_SERVICE_ROLE_KEY`, and `BACKUP_PASSPHRASE`.
+
+Use a long, randomly generated backup passphrase and store it in a password manager outside GitHub. The repository is public, so readers can download encrypted workflow artifacts; the passphrase is never stored in the repo or artifact. Public-repository artifact retention is limited to 90 days. Periodically download encrypted backups to a separate private location and verify restoration on a disposable project.
+
+For recovery, create a fresh Supabase project, decrypt an archive in a trusted environment, restore `schema.sql`, then restore `data.sql` with triggers disabled in the same database session. Run `node scripts/restore-storage.mjs` against that project with `RESTORE_STORAGE_DIR` set to the extracted `storage/` folder and its URL/service-role key provided through environment variables. Reconfigure Authentication URLs, MFA, Edge Functions, Function secrets, and Realtime on the recovered project. Do not place plaintext exports in this public repository. The workflow is not considered a verified backup until a restore drill succeeds; GitHub-hosted artifacts on public repositories expire within 90 days, so copy encrypted backups to a separate private location regularly.
+
+For managed daily database backups and longer retention, review the current Supabase plan options before production. Do not delete the source project as a recovery strategy.
 
 ## Local development
 
-1. Copy `.env.example` to `.env.local`.
-2. Run `npm install`.
+1. Copy `.env.example` to `.env.local` and replace the placeholders with the new project's URL and publishable key.
+2. Run `npm ci`.
 3. Run `npm run dev`.
-
-`npm run build` type-checks and builds the static site. GitHub Actions injects the public Supabase client configuration during deployment; no repository secrets are required for the publishable key.
+4. Run `npm run build` to type-check and create the production bundle.
 

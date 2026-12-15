@@ -1,0 +1,72 @@
+name: Encrypted Supabase disaster-recovery backup
+
+on:
+  schedule:
+    - cron: "30 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: supabase-encrypted-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out backup scripts
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Create and encrypt database and storage backup
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_DB_URL" || (echo "Set the SUPABASE_DB_URL Actions secret." && exit 1)
+          test -n "$SUPABASE_URL" || (echo "Set the VITE_SUPABASE_URL Actions variable." && exit 1)
+          test -n "$SUPABASE_SERVICE_ROLE_KEY" || (echo "Set the SUPABASE_SERVICE_ROLE_KEY Actions secret." && exit 1)
+          test -n "$BACKUP_PASSPHRASE" || (echo "Set the BACKUP_PASSPHRASE Actions secret." && exit 1)
+
+          work_dir="$(mktemp -d)"
+          output_dir="$GITHUB_WORKSPACE/backup-output"
+          mkdir -p "$work_dir/storage" "$output_dir"
+          trap 'rm -rf "$work_dir"' EXIT
+
+          docker run --rm --network host \
+            -e SUPABASE_DB_URL \
+            -v "$work_dir:/backup" \
+            postgres:18-alpine \
+            sh -c 'pg_dump "$SUPABASE_DB_URL" --no-owner --no-acl --schema=public --file=/backup/schema.sql && pg_dump "$SUPABASE_DB_URL" --no-owner --no-acl --data-only --schema=public --schema=auth --schema=storage --exclude-table-data=storage.buckets_vectors --exclude-table-data=storage.vector_indexes --file=/backup/data.sql'
+
+          BACKUP_STORAGE_DIR="$work_dir/storage" node scripts/backup-storage.mjs
+          tar -C "$work_dir" -czf "$work_dir/mindtech-backup.tar.gz" schema.sql data.sql storage
+          printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --yes --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 --s2k-count 65536 --pinentry-mode loopback --passphrase-fd 0 --output "$output_dir/mindtech-${GITHUB_RUN_ID}.tar.gz.gpg" "$work_dir/mindtech-backup.tar.gz"
+          echo "Encrypted backup created; plaintext is removed when this step ends."
+
+      - name: Store encrypted backup for up to 90 days
+        uses: actions/upload-artifact@v4
+        with:
+          name: mindtech-encrypted-backup-${{ github.run_id }}
+          path: backup-output/*.tar.gz.gpg
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Remove encrypted runner copy
+        if: always()
+        run: rm -rf backup-output
