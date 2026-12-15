@@ -5,6 +5,7 @@ begin;
 
 -- Department cards, pickers, and table metadata must not reveal unassigned departments.
 drop policy if exists "company departments readable" on public.departments;
+drop policy if exists "members read assigned departments" on public.departments;
 create policy "members read assigned departments" on public.departments
   for select to authenticated
   using (public.can_access_department(name));
