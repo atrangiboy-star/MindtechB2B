@@ -29,6 +29,7 @@ For a fresh database only, the original setup files are run one at a time in thi
 9. `supabase/reports-access-department-scope-migration.sql`
 10. `supabase/administrator-workspace-parity-migration.sql`
 11. `supabase/major-upgrade-migration.sql`
+12. `supabase/post-upgrade-aal2-access-guard-fix.sql`
 
 The sequence above is for an empty database and must not be replayed on production. For production, apply only the migrations confirmed missing from its current schema, in dependency order. The upgrade migration depends on `aal2-enforcement-migration.sql` and `administrator-workspace-parity-migration.sql`; apply `major-upgrade-migration.sql` only after both are present. Keep a record of each successful file outside the database because the dashboard is not tracking migration history. If any migration fails, stop and review the transaction result before continuing.
 
