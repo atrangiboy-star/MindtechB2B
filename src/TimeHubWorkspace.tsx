@@ -20,7 +20,7 @@ type Attendance = {
 type Member = { id: string; email: string; full_name: string; role: string; is_active: boolean };
 type Grant = { user_id: string; can_access: boolean; can_view_team: boolean; can_view_reports: boolean; shift_start_time: string; shift_end_time: string; shift_grace_minutes: number; shift_work_days: number[]; time_zone: string };
 type TeamGrant = { manager_user_id: string; employee_user_id: string };
-type Props = { supabase: SupabaseClient | null; user: User; isAdmin: boolean; notify: (message: string) => void };
+type Props = { supabase: SupabaseClient | null; user: User; isAdmin: boolean; canManageAccess: boolean; notify: (message: string) => void };
 
 const localParts = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const currentMonth = () => localParts().slice(0, 7);
@@ -38,7 +38,7 @@ const workedSeconds = (row: Attendance, now: number) => {
   return Math.max(0, Math.floor((finished - started) / 1000 - Number(row.break_seconds ?? 0) - activeBreak));
 };
 
-export default function TimeHubWorkspace({ supabase, user, isAdmin, notify }: Props) {
+export default function TimeHubWorkspace({ supabase, user, isAdmin, canManageAccess, notify }: Props) {
   const [month, setMonth] = useState(currentMonth);
   const [grant, setGrant] = useState<Grant | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
@@ -66,7 +66,7 @@ export default function TimeHubWorkspace({ supabase, user, isAdmin, notify }: Pr
     setAttendance((attendanceResult.data ?? []) as Attendance[]);
     setTodayAttendance((todayResult.data as Attendance | null) ?? null);
 
-    if (isAdmin) {
+    if (canManageAccess) {
       const [profileResult, grantsResult, teamResult] = await Promise.all([
         supabase.from("profiles").select("id,email,full_name,role,is_active").order("email"),
         supabase.from("timehub_access").select("user_id,can_access,can_view_team,can_view_reports,shift_start_time,shift_end_time,shift_grace_minutes,shift_work_days,time_zone"),
@@ -83,7 +83,7 @@ export default function TimeHubWorkspace({ supabase, user, isAdmin, notify }: Pr
       setMembers((profileResult.data ?? []) as Member[]);
       setTeamGrants((teamResult.data ?? []) as TeamGrant[]);
     }
-  }, [supabase, user.id, isAdmin, month, notify]);
+  }, [supabase, user.id, isAdmin, canManageAccess, month, notify]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -114,7 +114,7 @@ export default function TimeHubWorkspace({ supabase, user, isAdmin, notify }: Pr
   };
 
   const changeGrant = async (memberId: string, patch: Partial<Grant>) => {
-    if (!supabase || !isAdmin) return;
+    if (!supabase || !canManageAccess) return;
     const current = grants.find(item => item.user_id === memberId);
     const next = {
       user_id: memberId,
@@ -137,7 +137,7 @@ export default function TimeHubWorkspace({ supabase, user, isAdmin, notify }: Pr
   };
 
   const addTeamMember = async (managerId: string) => {
-    if (!supabase || !isAdmin) return;
+    if (!supabase || !canManageAccess) return;
     const employeeId = employeeChoice[managerId];
     if (!employeeId) return notify("Choose an employee to assign.");
     const { error } = await supabase.from("timehub_team_access").upsert({ manager_user_id: managerId, employee_user_id: employeeId, granted_by: user.id }, { onConflict: "manager_user_id,employee_user_id" });
@@ -148,7 +148,7 @@ export default function TimeHubWorkspace({ supabase, user, isAdmin, notify }: Pr
   };
 
   const removeTeamMember = async (grantToRemove: TeamGrant) => {
-    if (!supabase || !isAdmin) return;
+    if (!supabase || !canManageAccess) return;
     const { error } = await supabase.from("timehub_team_access").delete().eq("manager_user_id", grantToRemove.manager_user_id).eq("employee_user_id", grantToRemove.employee_user_id);
     if (error) return notify(`Team attendance access could not be removed: ${error.message}`);
     await load();
@@ -156,7 +156,7 @@ export default function TimeHubWorkspace({ supabase, user, isAdmin, notify }: Pr
   };
 
   const deleteAttendance = async (row: Attendance) => {
-    if (!supabase || !isAdmin) return;
+    if (!supabase || !canManageAccess) return;
     if (!window.confirm(`Delete attendance for ${row.employee_name} on ${row.attendance_date}? This removes the report record.`)) return;
     const { error } = await supabase.from("timehub_attendance").delete().eq("id", row.id);
     if (error) return notify(`Attendance could not be deleted: ${error.message}`);
@@ -200,7 +200,7 @@ export default function TimeHubWorkspace({ supabase, user, isAdmin, notify }: Pr
 
     {(isAdmin || grant?.can_view_team || grant?.can_view_reports) && <section className="panel timehub-history-panel"><div className="panel-heading"><div><h3>{isAdmin ? "Organization attendance report" : grant?.can_view_reports ? "Authorized attendance report" : "Assigned team attendance"}</h3><p>{isAdmin ? "Full date-wise attendance for the selected month." : grant?.can_view_reports ? "Organization report access was explicitly granted to your account." : "Only employees assigned to your manager account appear here."}</p></div><div className="timehub-report-actions"><span><Users size={18}/></span><button className="secondary-button" onClick={exportAttendanceCsv}><Download size={15}/> Download CSV</button></div></div><div className="table-wrap"><table><thead><tr>{isAdmin&&<th>Manage</th>}<th>Employee</th><th>Date</th><th>Status</th><th>Shift</th><th>Check in</th><th>Late</th><th>Check out</th><th>Breaks</th><th>Actual hours</th></tr></thead><tbody>{visibleRows.map(row=>{const member=members.find(item=>item.id===row.user_id);return <tr key={row.id}>{isAdmin&&<td><button className="danger-button" title="Delete attendance report" onClick={()=>void deleteAttendance(row)}><Trash2 size={14}/> Delete report</button></td>}<td>{row.employee_name||member?.full_name||row.employee_email||member?.email||"Former employee"}</td><td>{new Date(`${row.attendance_date}T12:00:00`).toLocaleDateString()}</td><td>{row.check_out_at?"Complete":row.break_started_at?"On break":"Working"}</td><td>{row.scheduled_check_in_at?new Date(row.scheduled_check_in_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}):"—"}</td><td>{new Date(row.check_in_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</td><td>{row.scheduled_check_in_at?`${Math.max(0,Math.floor((new Date(row.check_in_at).getTime()-new Date(row.scheduled_check_in_at).getTime()-Number(row.shift_grace_minutes||0)*60000)/60000))} min`:"—"}</td><td>{row.check_out_at?new Date(row.check_out_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}):"—"}</td><td>{formatDuration(Number(row.break_seconds)+(row.break_started_at?Math.max(0,(clock-new Date(row.break_started_at).getTime())/1000):0))}</td><td><b>{formatDuration(workedSeconds(row,clock))}</b></td></tr>})}{!visibleRows.length&&<tr><td colSpan={isAdmin?10:9}>No authorized attendance records for this month.</td></tr>}</tbody></table></div></section>}
 
-    {isAdmin && <section className="panel timehub-admin-panel"><div className="panel-heading"><div><h3>TimeHub access management</h3><p>Grant personal, assigned-team, and overall report access separately.</p></div><ShieldCheck size={18}/></div><div className="timehub-permission-legend"><span><b>Personal</b> lets the employee use their clock and view their own history.</span><span><b>Team</b> shows only employees explicitly assigned below.</span><span><b>Reports</b> grants organization-wide attendance reports.</span></div><div className="table-wrap"><table><thead><tr><th>Employee</th><th>Personal access</th><th>Team attendance</th><th>Overall reports</th><th>Assigned employees</th><th>Shift start</th><th>Shift end</th><th>Grace (min)</th></tr></thead><tbody>{members.filter(member=>member.is_active).map(member=>{const saved=grants.find(item=>item.user_id===member.id);const assigned=teamGrants.filter(item=>item.manager_user_id===member.id);return <tr key={member.id}><td><b>{member.full_name||member.email.split("@")[0]}</b><small className="timehub-member-email">{member.email}</small></td><td><input type="checkbox" aria-label={`Personal TimeHub access for ${member.email}`} checked={Boolean(saved?.can_access)} onChange={event=>void changeGrant(member.id,{can_access:event.target.checked})}/></td><td><input type="checkbox" aria-label={`Team attendance access for ${member.email}`} checked={Boolean(saved?.can_view_team)} onChange={event=>void changeGrant(member.id,{can_view_team:event.target.checked})}/></td><td><input type="checkbox" aria-label={`Overall attendance report access for ${member.email}`} checked={Boolean(saved?.can_view_reports)} onChange={event=>void changeGrant(member.id,{can_view_reports:event.target.checked})}/></td><td><div className="timehub-team-editor"><select aria-label={`Choose employee for ${member.email}`} value={employeeChoice[member.id]??""} onChange={event=>setEmployeeChoice(current=>({...current,[member.id]:event.target.value}))}><option value="">Choose employee</option>{members.filter(person=>person.is_active&&person.id!==member.id&&!assigned.some(item=>item.employee_user_id===person.id)).map(person=><option value={person.id} key={person.id}>{person.full_name||person.email}</option>)}</select><button type="button" className="secondary-button" disabled={!employeeChoice[member.id]} onClick={()=>void addTeamMember(member.id)}>Assign</button></div><div className="timehub-team-chips">{assigned.map(item=><span key={item.employee_user_id}>{members.find(person=>person.id===item.employee_user_id)?.full_name||members.find(person=>person.id===item.employee_user_id)?.email||"Employee"}<button type="button" aria-label={`Remove assigned employee from ${member.email}`} onClick={()=>void removeTeamMember(item)}>×</button></span>)}</div></td><td><input aria-label={`Shift start for ${member.email}`} type="time" value={saved?.shift_start_time?.slice(0,5)??"09:00"} onChange={event=>void changeGrant(member.id,{shift_start_time:event.target.value})}/></td><td><input aria-label={`Shift end for ${member.email}`} type="time" value={saved?.shift_end_time?.slice(0,5)??"18:00"} onChange={event=>void changeGrant(member.id,{shift_end_time:event.target.value})}/></td><td><input aria-label={`Grace minutes for ${member.email}`} type="number" min="0" max="240" value={saved?.shift_grace_minutes??0} onChange={event=>void changeGrant(member.id,{shift_grace_minutes:Number(event.target.value)})}/></td></tr>})}{!members.length&&<tr><td colSpan={5}>No active company accounts are registered.</td></tr>}</tbody></table></div></section>}
+    {canManageAccess && <section className="panel timehub-admin-panel"><div className="panel-heading"><div><h3>TimeHub access management</h3><p>Grant personal, assigned-team, and overall report access separately.</p></div><ShieldCheck size={18}/></div><div className="timehub-permission-legend"><span><b>Personal</b> lets the employee use their clock and view their own history.</span><span><b>Team</b> shows only employees explicitly assigned below.</span><span><b>Reports</b> grants organization-wide attendance reports.</span></div><div className="table-wrap"><table><thead><tr><th>Employee</th><th>Personal access</th><th>Team attendance</th><th>Overall reports</th><th>Assigned employees</th><th>Shift start</th><th>Shift end</th><th>Grace (min)</th></tr></thead><tbody>{members.filter(member=>member.is_active).map(member=>{const saved=grants.find(item=>item.user_id===member.id);const assigned=teamGrants.filter(item=>item.manager_user_id===member.id);return <tr key={member.id}><td><b>{member.full_name||member.email.split("@")[0]}</b><small className="timehub-member-email">{member.email}</small></td><td><input type="checkbox" aria-label={`Personal TimeHub access for ${member.email}`} checked={Boolean(saved?.can_access)} onChange={event=>void changeGrant(member.id,{can_access:event.target.checked})}/></td><td><input type="checkbox" aria-label={`Team attendance access for ${member.email}`} checked={Boolean(saved?.can_view_team)} onChange={event=>void changeGrant(member.id,{can_view_team:event.target.checked})}/></td><td>{isAdmin?<input type="checkbox" aria-label={`Overall attendance report access for ${member.email}`} checked={Boolean(saved?.can_view_reports)} onChange={event=>void changeGrant(member.id,{can_view_reports:event.target.checked})}/>:<small>Admin controlled</small>}</td><td>{(isAdmin||member.id===user.id)&&<div className="timehub-team-editor"><select aria-label={`Choose employee for ${member.email}`} value={employeeChoice[member.id]??""} onChange={event=>setEmployeeChoice(current=>({...current,[member.id]:event.target.value}))}><option value="">Choose employee</option>{members.filter(person=>person.is_active&&person.id!==member.id&&!assigned.some(item=>item.employee_user_id===person.id)).map(person=><option value={person.id} key={person.id}>{person.full_name||person.email}</option>)}</select><button type="button" className="secondary-button" disabled={!employeeChoice[member.id]} onClick={()=>void addTeamMember(member.id)}>Assign</button></div>}<div className="timehub-team-chips">{assigned.map(item=><span key={item.employee_user_id}>{members.find(person=>person.id===item.employee_user_id)?.full_name||members.find(person=>person.id===item.employee_user_id)?.email||"Employee"}<button type="button" aria-label={`Remove assigned employee from ${member.email}`} onClick={()=>void removeTeamMember(item)}>×</button></span>)}</div></td><td><input aria-label={`Shift start for ${member.email}`} type="time" value={saved?.shift_start_time?.slice(0,5)??"09:00"} onChange={event=>void changeGrant(member.id,{shift_start_time:event.target.value})}/></td><td><input aria-label={`Shift end for ${member.email}`} type="time" value={saved?.shift_end_time?.slice(0,5)??"18:00"} onChange={event=>void changeGrant(member.id,{shift_end_time:event.target.value})}/></td><td><input aria-label={`Grace minutes for ${member.email}`} type="number" min="0" max="240" value={saved?.shift_grace_minutes??0} onChange={event=>void changeGrant(member.id,{shift_grace_minutes:Number(event.target.value)})}/></td></tr>})}{!members.length&&<tr><td colSpan={5}>No active company accounts are registered.</td></tr>}</tbody></table></div></section>}
 
     <footer className="timehub-footer"><CalendarDays size={14}/> Times are recorded by the secure database clock and displayed in India Standard Time.</footer>
   </section>;
