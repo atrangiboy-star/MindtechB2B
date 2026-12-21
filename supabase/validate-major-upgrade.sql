@@ -98,7 +98,12 @@ begin
     raise exception 'Upgrade validation: one or more TimeHub attendance actions are missing';
   end if;
 
+  if to_regprocedure('public.import_workspace_csv(uuid,jsonb,jsonb,text,text)') is null then
+    raise exception 'Upgrade validation: CSV import RPC is missing';
+  end if;
+
   raise notice 'Upgrade validation passed: feature tables, RLS, MFA guards, notification trigger, and audit triggers are present.';
 end;
 $$;
+
 
