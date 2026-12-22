@@ -79,24 +79,30 @@ export default function TimeHubWorkspace({ supabase, user, isAdmin, canManageAcc
       supabase.from("timehub_attendance").select("id,user_id,employee_name,employee_email,attendance_date,check_in_at,check_out_at,break_started_at,break_seconds,break_type,tea_break_seconds,washroom_break_seconds,meal_break_seconds,scheduled_check_in_at,scheduled_check_out_at,shift_grace_minutes,time_zone").gte("attendance_date", start).lt("attendance_date", end).order("attendance_date", { ascending: false }),
       supabase.from("timehub_attendance").select("id,user_id,employee_name,employee_email,attendance_date,check_in_at,check_out_at,break_started_at,break_seconds,break_type,tea_break_seconds,washroom_break_seconds,meal_break_seconds,scheduled_check_in_at,scheduled_check_out_at,shift_grace_minutes,time_zone").eq("user_id", user.id).eq("attendance_date", currentDate()).maybeSingle(),
     ]);
-    let attendanceResult = initialAttendanceResult;
-    let todayResult = initialTodayResult;
-    const missingBreakCategoryColumn = [attendanceResult.error, todayResult.error].some(error =>
+    let attendanceData = (initialAttendanceResult.data ?? []) as Attendance[];
+    let attendanceError = initialAttendanceResult.error;
+    let todayData = (initialTodayResult.data as Attendance | null) ?? null;
+    let todayError = initialTodayResult.error;
+    const missingBreakCategoryColumn = [attendanceError, todayError].some(error =>
       Boolean(error && /(?:break_type|tea_break_seconds|washroom_break_seconds|meal_break_seconds)/i.test(error.message)
         && /(?:does not exist|schema cache|could not find|not found)/i.test(error.message))
     );
     if (missingBreakCategoryColumn) {
       const legacyColumns = "id,user_id,employee_name,employee_email,attendance_date,check_in_at,check_out_at,break_started_at,break_seconds,scheduled_check_in_at,scheduled_check_out_at,shift_grace_minutes,time_zone";
-      [attendanceResult, todayResult] = await Promise.all([
+      const [legacyAttendanceResult, legacyTodayResult] = await Promise.all([
         supabase.from("timehub_attendance").select(legacyColumns).gte("attendance_date", start).lt("attendance_date", end).order("attendance_date", { ascending: false }),
         supabase.from("timehub_attendance").select(legacyColumns).eq("user_id", user.id).eq("attendance_date", currentDate()).maybeSingle(),
       ]);
+      attendanceData = (legacyAttendanceResult.data ?? []) as Attendance[];
+      attendanceError = legacyAttendanceResult.error;
+      todayData = (legacyTodayResult.data as Attendance | null) ?? null;
+      todayError = legacyTodayResult.error;
     }
     setGrant((ownGrantResult.data as Grant | null) ?? null);
-    if (attendanceResult.error) notify(`Attendance could not be loaded: ${attendanceResult.error.message}`);
-    else if (todayResult.error) notify(`Today’s attendance could not be loaded: ${todayResult.error.message}`);
-    setAttendance((attendanceResult.data ?? []) as Attendance[]);
-    setTodayAttendance((todayResult.data as Attendance | null) ?? null);
+    if (attendanceError) notify(`Attendance could not be loaded: ${attendanceError.message}`);
+    else if (todayError) notify(`Today’s attendance could not be loaded: ${todayError.message}`);
+    setAttendance(attendanceData);
+    setTodayAttendance(todayData);
 
     if (canManageAccess) {
       const [profileResult, grantsResult, teamResult] = await Promise.all([
