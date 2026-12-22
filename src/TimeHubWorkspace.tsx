@@ -74,15 +74,35 @@ export default function TimeHubWorkspace({ supabase, user, isAdmin, canManageAcc
     const nextMonth = new Date(`${start}T00:00:00`);
     nextMonth.setMonth(nextMonth.getMonth() + 1);
     const end = nextMonth.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-    const [ownGrantResult, attendanceResult, todayResult] = await Promise.all([
+    const [ownGrantResult, initialAttendanceResult, initialTodayResult] = await Promise.all([
       supabase.from("timehub_access").select("user_id,can_access,can_view_team,can_view_reports,shift_start_time,shift_end_time,shift_grace_minutes,shift_work_days,time_zone").eq("user_id", user.id).maybeSingle(),
       supabase.from("timehub_attendance").select("id,user_id,employee_name,employee_email,attendance_date,check_in_at,check_out_at,break_started_at,break_seconds,break_type,tea_break_seconds,washroom_break_seconds,meal_break_seconds,scheduled_check_in_at,scheduled_check_out_at,shift_grace_minutes,time_zone").gte("attendance_date", start).lt("attendance_date", end).order("attendance_date", { ascending: false }),
       supabase.from("timehub_attendance").select("id,user_id,employee_name,employee_email,attendance_date,check_in_at,check_out_at,break_started_at,break_seconds,break_type,tea_break_seconds,washroom_break_seconds,meal_break_seconds,scheduled_check_in_at,scheduled_check_out_at,shift_grace_minutes,time_zone").eq("user_id", user.id).eq("attendance_date", currentDate()).maybeSingle(),
     ]);
+    let attendanceData = (initialAttendanceResult.data ?? []) as Attendance[];
+    let attendanceError = initialAttendanceResult.error;
+    let todayData = (initialTodayResult.data as Attendance | null) ?? null;
+    let todayError = initialTodayResult.error;
+    const missingBreakCategoryColumn = [attendanceError, todayError].some(error =>
+      Boolean(error && /(?:break_type|tea_break_seconds|washroom_break_seconds|meal_break_seconds)/i.test(error.message)
+        && /(?:does not exist|schema cache|could not find|not found)/i.test(error.message))
+    );
+    if (missingBreakCategoryColumn) {
+      const legacyColumns = "id,user_id,employee_name,employee_email,attendance_date,check_in_at,check_out_at,break_started_at,break_seconds,scheduled_check_in_at,scheduled_check_out_at,shift_grace_minutes,time_zone";
+      const [legacyAttendanceResult, legacyTodayResult] = await Promise.all([
+        supabase.from("timehub_attendance").select(legacyColumns).gte("attendance_date", start).lt("attendance_date", end).order("attendance_date", { ascending: false }),
+        supabase.from("timehub_attendance").select(legacyColumns).eq("user_id", user.id).eq("attendance_date", currentDate()).maybeSingle(),
+      ]);
+      attendanceData = (legacyAttendanceResult.data ?? []) as Attendance[];
+      attendanceError = legacyAttendanceResult.error;
+      todayData = (legacyTodayResult.data as Attendance | null) ?? null;
+      todayError = legacyTodayResult.error;
+    }
     setGrant((ownGrantResult.data as Grant | null) ?? null);
-    if (attendanceResult.error) notify(`Attendance could not be loaded: ${attendanceResult.error.message}`);
-    setAttendance((attendanceResult.data ?? []) as Attendance[]);
-    setTodayAttendance((todayResult.data as Attendance | null) ?? null);
+    if (attendanceError) notify(`Attendance could not be loaded: ${attendanceError.message}`);
+    else if (todayError) notify(`Today’s attendance could not be loaded: ${todayError.message}`);
+    setAttendance(attendanceData);
+    setTodayAttendance(todayData);
 
     if (canManageAccess) {
       const [profileResult, grantsResult, teamResult] = await Promise.all([
@@ -124,11 +144,20 @@ export default function TimeHubWorkspace({ supabase, user, isAdmin, canManageAcc
   const runAttendanceAction = async (action: "timehub_check_in" | "timehub_start_break" | "timehub_end_break" | "timehub_check_out", breakKind?: BreakKind) => {
     if (!supabase || !canTrackOwn) return notify("Ask an administrator to grant TimeHub access first.");
     setBusy(true);
-    const { error } = action === "timehub_start_break" ? await supabase.rpc(action, { break_kind: breakKind }) : await supabase.rpc(action);
+    let legacyBreakFallback = false;
+    let { error } = action === "timehub_start_break" ? await supabase.rpc(action, { break_kind: breakKind }) : await supabase.rpc(action);
+    if (error && action === "timehub_start_break" && /(?:timehub_start_break|break_kind)/i.test(error.message)
+      && /(?:function|schema cache|not found|does not exist)/i.test(error.message)) {
+      const legacyResult = await supabase.rpc("timehub_start_break");
+      error = legacyResult.error;
+      legacyBreakFallback = !error;
+    }
     setBusy(false);
     if (error) return notify(error.message);
     await load();
-    notify(action === "timehub_start_break" ? `${breakKind ? breakLabels[breakKind] : "Break"} break started.` : ({ timehub_check_in: "Checked in.", timehub_end_break: "Break ended.", timehub_check_out: "Checked out." } as const)[action]);
+    notify(legacyBreakFallback
+      ? "Break started. Category tracking will be available after the TimeHub break-category database migration."
+      : action === "timehub_start_break" ? `${breakKind ? breakLabels[breakKind] : "Break"} break started.` : ({ timehub_check_in: "Checked in.", timehub_end_break: "Break ended.", timehub_check_out: "Checked out." } as const)[action]);
   };
 
   const changeGrant = async (memberId: string, patch: Partial<Grant>) => {
